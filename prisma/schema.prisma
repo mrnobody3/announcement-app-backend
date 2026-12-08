@@ -38,6 +38,7 @@ model Announcement {
   description String
   price       Float
   category    String
+  imageUrl    String?
   userId      Int
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   createdAt   DateTime @default(now())

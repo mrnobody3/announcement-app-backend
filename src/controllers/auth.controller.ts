@@ -1,6 +1,7 @@
 import type { Request, Response } from "express";
 import bcrypt from "bcrypt";
 import prisma from "../../prisma/client.ts";
+import logger from "../logger.ts";
 import { generateTokens, verifyToken } from "../utils/jwt.ts";
 import type {
   LoginInput,
@@ -52,6 +53,7 @@ export async function register(req: Request, res: Response) {
     data: { token: refreshToken, userId: user.id, expiresAt: refreshTokenExpiresAt },
   });
 
+  logger.info({ userId: user.id, username: user.username }, "New user registered");
   res.status(201).json({ user, accessToken, refreshToken });
 }
 
@@ -65,6 +67,7 @@ export async function login(req: Request, res: Response) {
   );
 
   if (!found || !passwordOk) {
+    logger.warn({ username, ip: req.ip }, "Failed login attempt");
     return res.status(401).json({ error: "Invalid credentials" });
   }
 
@@ -85,6 +88,7 @@ export async function login(req: Request, res: Response) {
     }),
   ]);
 
+  logger.info({ userId: user.id, username: user.username }, "User logged in");
   res.status(200).json({ user, accessToken, refreshToken });
 }
 
@@ -108,8 +112,6 @@ export async function refresh(req: Request, res: Response) {
     stored.user,
   );
 
-  // Token rotation. deleteMany + count check makes reuse of the same token
-  // by two concurrent requests fail for one of them.
   const rotated = await prisma.$transaction(async (tx) => {
     const { count } = await tx.refreshToken.deleteMany({ where: { token: oldToken } });
     if (count === 0) return false;
@@ -128,6 +130,7 @@ export async function refresh(req: Request, res: Response) {
 
 export async function logout(req: Request, res: Response) {
   await prisma.refreshToken.deleteMany({ where: { userId: req.user!.sub } });
+  logger.info({ userId: req.user!.sub }, "User logged out");
   res.status(204).end();
 }
 

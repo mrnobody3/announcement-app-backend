@@ -105,6 +105,9 @@ const Announcement = registry.register(
     description: z.string().openapi({ example: "Almost new, used twice." }),
     price: z.number().openapi({ example: 150 }),
     category: z.enum(CATEGORIES),
+    imageUrl: z.string().nullable().openapi({
+      example: "https://res.cloudinary.com/demo/image/upload/v1/announcements/abc123.jpg",
+    }),
     userId: z.number().int().openapi({ example: 1 }),
     createdAt: z.string().openapi({ format: "date-time" }),
     updatedAt: z.string().openapi({ format: "date-time" }),
@@ -125,7 +128,6 @@ const AnnouncementList = registry.register(
   }),
 );
 
-// ---------- Helpers ----------
 const json = <T extends z.ZodType>(schema: T, description: string) => ({
   description,
   content: { "application/json": { schema } },
@@ -134,13 +136,28 @@ const jsonBody = <T extends z.ZodType>(schema: T) => ({
   required: true,
   content: { "application/json": { schema } },
 });
+const imageField = z.string().openapi({
+  type: "string",
+  format: "binary",
+  description: "Optional photo (jpeg, png, webp, gif; max 5 MB), uploaded to Cloudinary",
+});
+const announcementBody = (schema: z.ZodObject, required: boolean) => ({
+  required,
+  content: {
+    "multipart/form-data": { schema: schema.extend({ image: imageField.optional() }) },
+    "application/json": { schema },
+  },
+});
 const validationError = json(ValidationErrorResponse, "Validation failed");
 const unauthorized = json(ErrorResponse, "Missing, invalid or expired token");
 const notFound = json(ErrorResponse, "Announcement not found");
 const forbidden = json(ErrorResponse, "Access denied (not the owner)");
 const secured = [{ bearerAuth: [] }];
+const tooManyRequests = json(
+  ErrorResponse,
+  "Rate limit: max 10 requests per IP per 15 minutes on /auth routes",
+);
 
-// ---------- Auth routes ----------
 registry.registerPath({
   method: "post",
   path: "/auth/register",
@@ -148,6 +165,7 @@ registry.registerPath({
   summary: "Register a new user",
   request: { body: jsonBody(RegisterRequest) },
   responses: {
+    429: tooManyRequests,
     201: json(AuthResponse, "User created, tokens issued"),
     400: validationError,
     409: json(ErrorResponse, "Username or email already taken"),
@@ -161,6 +179,7 @@ registry.registerPath({
   summary: "Log in with username and password",
   request: { body: jsonBody(LoginRequest) },
   responses: {
+    429: tooManyRequests,
     200: json(AuthResponse, "Logged in, new tokens issued"),
     400: validationError,
     401: json(ErrorResponse, "Invalid credentials"),
@@ -174,6 +193,7 @@ registry.registerPath({
   summary: "Exchange a refresh token for a new token pair (token rotation)",
   request: { body: jsonBody(RefreshRequest) },
   responses: {
+    429: tooManyRequests,
     200: json(TokenPair, "New token pair"),
     400: validationError,
     401: json(ErrorResponse, "Refresh token invalid, expired or revoked"),
@@ -187,6 +207,7 @@ registry.registerPath({
   summary: "Log out (revoke all refresh tokens of the current user)",
   security: secured,
   responses: {
+    429: tooManyRequests,
     204: { description: "Logged out" },
     401: unauthorized,
   },
@@ -199,12 +220,12 @@ registry.registerPath({
   summary: "Get the current user",
   security: secured,
   responses: {
+    429: tooManyRequests,
     200: json(CurrentUser, "Current user"),
     401: unauthorized,
   },
 });
 
-// ---------- Announcement routes ----------
 registry.registerPath({
   method: "get",
   path: "/announcements",
@@ -236,7 +257,7 @@ registry.registerPath({
   tags: ["Announcements"],
   summary: "Create an announcement (author is taken from the token)",
   security: secured,
-  request: { body: jsonBody(CreateAnnouncementRequest) },
+  request: { body: announcementBody(CreateAnnouncementRequest, true) },
   responses: {
     201: json(Announcement, "Announcement created"),
     400: validationError,
@@ -248,11 +269,11 @@ registry.registerPath({
   method: "patch",
   path: "/announcements/{id}",
   tags: ["Announcements"],
-  summary: "Partially update your own announcement (at least one field)",
+  summary: "Partially update your own announcement (at least one field or an image)",
   security: secured,
   request: {
     params: announcementIdSchema,
-    body: jsonBody(UpdateAnnouncementRequest),
+    body: announcementBody(UpdateAnnouncementRequest, false),
   },
   responses: {
     200: json(Announcement, "Announcement updated"),

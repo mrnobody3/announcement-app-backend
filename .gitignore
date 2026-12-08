@@ -5,3 +5,7 @@ node_modules
 /generated/prisma
 *.db
 *.db-journal
+
+# Temporary multer uploads (removed after Cloudinary upload)
+uploads/*
+!uploads/.gitkeep

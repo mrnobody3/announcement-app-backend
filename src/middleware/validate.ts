@@ -31,7 +31,6 @@ export function validateParams(schema: ZodType) {
         details: { params: formatIssues(result.error) },
       });
     }
-    // Express 5: req.params/req.query are getters, so redefine them with the parsed values
     Object.defineProperty(req, "params", {
       value: result.data,
       writable: true,

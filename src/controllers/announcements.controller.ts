@@ -1,5 +1,7 @@
 import type { Request, Response } from "express";
 import prisma from "../../prisma/client.ts";
+import logger from "../logger.ts";
+import { uploadToCloudinary } from "../utils/cloudinary.ts";
 import type { Prisma } from "../../generated/prisma/client.ts";
 import type {
   AnnouncementIdParams,
@@ -65,19 +67,44 @@ export async function getAnnouncement(req: Request, res: Response) {
   res.status(200).json(announcement);
 }
 
+async function uploadRequestImage(req: Request): Promise<string | undefined> {
+  if (!req.file) return undefined;
+
+  const imageUrl = await uploadToCloudinary(req.file.path);
+  logger.info(
+    { userId: req.user!.sub, imageUrl, size: req.file.size },
+    "Announcement image uploaded to Cloudinary",
+  );
+  return imageUrl;
+}
+
 export async function createAnnouncement(req: Request, res: Response) {
   const body = req.body as CreateAnnouncementInput;
+  const imageUrl = await uploadRequestImage(req);
 
   const announcement = await prisma.announcement.create({
-    data: { ...body, userId: req.user!.sub },
+    data: { ...body, imageUrl, userId: req.user!.sub },
     include: withAuthor,
   });
+  logger.info(
+    { announcementId: announcement.id, userId: announcement.userId, hasImage: !!imageUrl },
+    "Announcement created",
+  );
   res.status(201).json(announcement);
 }
 
 export async function updateAnnouncement(req: Request, res: Response) {
   const { id } = req.params as unknown as AnnouncementIdParams;
   const body = req.body as UpdateAnnouncementInput;
+
+  if (Object.keys(body).length === 0 && !req.file) {
+    return res.status(400).json({
+      error: "Validation failed",
+      details: {
+        body: [{ path: "", message: "At least one field or an image must be provided" }],
+      },
+    });
+  }
 
   const existing = await prisma.announcement.findUnique({
     where: { id },
@@ -90,11 +117,14 @@ export async function updateAnnouncement(req: Request, res: Response) {
     return res.status(403).json({ error: "Access denied" });
   }
 
+  const imageUrl = await uploadRequestImage(req);
+
   const announcement = await prisma.announcement.update({
     where: { id },
-    data: body,
+    data: imageUrl ? { ...body, imageUrl } : body,
     include: withAuthor,
   });
+  logger.info({ announcementId: id, userId: req.user!.sub }, "Announcement updated");
   res.status(200).json(announcement);
 }
 
@@ -113,5 +143,6 @@ export async function deleteAnnouncement(req: Request, res: Response) {
   }
 
   await prisma.announcement.delete({ where: { id } });
+  logger.info({ announcementId: id, userId: req.user!.sub }, "Announcement deleted");
   res.status(204).end();
 }

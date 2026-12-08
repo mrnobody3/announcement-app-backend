@@ -1,13 +1,46 @@
+import "dotenv/config";
 import express from "express";
 import type { NextFunction, Request, Response } from "express";
 import swaggerUi from "swagger-ui-express";
 import cookieParser from "cookie-parser";
+import helmet from "helmet";
+import cors from "cors";
+import { pinoHttp } from "pino-http";
 
+import logger from "./src/logger.ts";
 import { generateOpenApiDocument } from "./src/openapi.ts";
 import authRoutes from "./src/routes/auth.routes.ts";
 import announcementsRoutes from "./src/routes/announcements.routes.ts";
 
 const app = express();
+
+app.use(helmet());
+
+const allowedOrigins = (process.env.ALLOWED_ORIGINS ?? "")
+  .split(",")
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      callback(null, !origin || allowedOrigins.includes(origin));
+    },
+    credentials: true,
+  }),
+);
+
+app.use(
+  pinoHttp({
+    logger,
+    customLogLevel: (_req, res, err) => {
+      if (err || res.statusCode >= 500) return "error";
+      if (res.statusCode >= 400) return "warn";
+      return "info";
+    },
+    redact: ["req.headers.authorization", "req.headers.cookie"],
+  }),
+);
 
 app.use(express.json());
 app.use(cookieParser());
@@ -24,8 +57,6 @@ app.use((_req: Request, res: Response) => {
 
 // Error handling middleware
 app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
-  console.error(err);
-
   if (err.type === "entity.parse.failed") {
     return res.status(400).json({
       error: "Validation failed",
@@ -51,13 +82,16 @@ app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
     return res.status(400).json({ error: "Foreign key constraint failed" });
   }
 
+  logger.error({ err }, "Unhandled error");
   res.status(500).json({ error: "Internal server error" });
 });
 
-const PORT = process.env.PORT || 3000;
+export default app;
 
-app.listen(PORT, () => {
-  console.log(
-    `Server is running on port ${PORT}: http://localhost:${PORT}/api-docs`,
-  );
-});
+if (!process.env.VITEST) {
+  const PORT = process.env.PORT || 3000;
+
+  app.listen(PORT, () => {
+    logger.info(`Server is running on port ${PORT}: http://localhost:${PORT}/api-docs`);
+  });
+}
